@@ -101,7 +101,9 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 }
 
 #previewScroll { flex: 1; overflow: auto; background: var(--page-bg); padding: 24px 28px; }
-#preview { font-size: 15px; max-width: 50em; margin: 0 auto; background: var(--sheet-bg); border-radius: 8px; padding: 28px 34px; box-shadow: 0 0 0 1px var(--border); }
+#preview { font-size: 15px; margin: 0 auto; background: var(--sheet-bg); border-radius: 8px; padding: 28px 34px; box-shadow: 0 0 0 1px var(--border); }
+/* Sheet width (chart toolbar). Paper sizes use the real page width with 0.5in margins, so lines wrap as they will in print. */
+#preview.sheet-paper { flex: none; padding: 0.5in; border-radius: 2px; }
 
 /* Chart styles live in js/chart-style.js, so PDF/HTML export can reuse them. */
 
