@@ -69,6 +69,20 @@ var ChordProRenderer = (function () {
     return null;
   }
 
+  // Calls fn(cell) for every chord-bearing cell in song order: inline [chords] in lyric lines and
+  // the chords in grid sections. Each cell has .chord (grid "C~G" cells give one per chord).
+  function eachChordCell(nodes, fn) {
+    nodes.forEach(function (n) {
+      if (n.type === "line" && n.grid) {
+        n.grid.items.forEach(function (it) {
+          if (it.kind === "chords") it.chords.forEach(function (c) { if (c.chord) fn(c); });
+        });
+      } else if (n.type === "line" && !n.raw_only) {
+        n.cells.forEach(function (c) { if (c.chord) fn(c); });
+      } else if (n.type === "environment") eachChordCell(n.children, fn);
+    });
+  }
+
   function render(ast, opts) {
     opts = opts || {};
     var capoSemitones = findCapoValue(ast.children) || 0;
@@ -95,12 +109,7 @@ var ChordProRenderer = (function () {
       })(ast.children);
       if (keyName === null) {
         var allChords = [];
-        (function collect(nodes) {
-          nodes.forEach(function (n) {
-            if (n.type === "line" && !n.raw_only) n.cells.forEach(function (c) { if (c.chord) allChords.push(c.chord); });
-            else if (n.type === "environment") collect(n.children);
-          });
-        })(ast.children);
+        eachChordCell(ast.children, function (c) { allChords.push(c.chord); });
         var guessed = ChordTheory.guessKey(allChords);
         if (guessed !== null) { keyName = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"][guessed]; keyGuessed = true; }
       }
@@ -130,18 +139,11 @@ var ChordProRenderer = (function () {
     // dominants (V/V, V/vi...). N.C. breaks the chain.
     if (notation === "roman") (function linkNext() {
       var prev = null;
-      (function walk(nodes) {
-        nodes.forEach(function (n) {
-          if (n.type === "line" && !n.raw_only) {
-            n.cells.forEach(function (c) {
-              if (!c.chord) return;
-              if (!ChordTheory.isChord(c.chord)) { prev = null; return; }
-              if (prev) prev.nextChord = c.chord;
-              prev = c;
-            });
-          } else if (n.type === "environment") walk(n.children);
-        });
-      })(ast.children);
+      eachChordCell(ast.children, function (c) {
+        if (!ChordTheory.isChord(c.chord)) { prev = null; return; }
+        if (prev) prev.nextChord = c.chord;
+        prev = c;
+      });
     })();
 
     function renderChordLabel(sym, nextSym) {
@@ -179,6 +181,71 @@ var ChordProRenderer = (function () {
       });
       html += "</div>";
       return html;
+    }
+
+    // ---- Grid sections: rows of beat cells between bar lines, in a table so the left-margin
+    // text (e.g. "Intro") lines up the first bars of every row.
+    var BAR_PARTS = {
+      "single": ["l"], "double": ["l", "l"], "end": ["l", "L"],
+      "repeat-start": ["L", "l", ":"], "repeat-end": [":", "l", "L"], "repeat-both": [":", "l", "l", ":"]
+    };
+
+    function renderGridBar(it) {
+      var parts = (BAR_PARTS[it.bar] || BAR_PARTS.single).map(function (p) {
+        return p === ":" ? '<span class="gbar-dots">:</span>' : '<span class="gbar-line' + (p === "L" ? " thick" : "") + '"></span>';
+      }).join("");
+      var volta = it.volta ? '<span class="gvolta">' + esc(it.volta) + ".</span>" : "";
+      return '<span class="gbar gbar-' + it.bar + '">' + parts + volta + "</span>";
+    }
+
+    function renderGridCell(it) {
+      switch (it.kind) {
+        case "empty": return '<span class="gcell gcell-empty"></span>';
+        case "slash": return '<span class="gcell gcell-slash">/</span>';
+        case "repeat1": return '<span class="gcell gcell-repeat" title="Repeat the previous measure">%</span>';
+        case "repeat2": return '<span class="gcell gcell-repeat" title="Repeat the previous two measures">%%</span>';
+        case "text": return '<span class="gcell gcell-text">' + esc(it.text) + "</span>";
+        case "strum": {
+          var cls = "gcell gcell-strum" + (it.accent ? " accent" : "") + (it.muted ? " muted" : "") + (it.staccato ? " staccato" : "");
+          var title = (it.dir === "up" ? "Up" : "Down") + " strum" + (it.accent ? ", accented" : "") + (it.muted ? ", muted" : "") + (it.arpeggio ? ", arpeggio" : "") + (it.staccato ? ", staccato" : "");
+          var glyph = (it.arpeggio ? '<span class="strum-arp">\u2240</span>' : "") + (it.dir === "up" ? "\u2191" : "\u2193") + (it.muted ? '<span class="strum-x">\u00d7</span>' : "");
+          return '<span class="' + cls + '" title="' + title + '">' + glyph + "</span>";
+        }
+        case "chords": {
+          var inner = it.chords.map(function (c) {
+            if (c.mark === "/") return '<span class="gcell-slash">/</span>';
+            if (!c.chord) return '<span class="gmulti-empty"></span>';
+            return '<span class="chord-name">' + renderChordLabel(c.chord, c.nextChord) + "</span>";
+          }).join(it.chords.length > 1 ? '<span class="gmulti-sep"></span>' : "");
+          return '<span class="gcell gcell-chord' + (it.chords.length > 1 ? " gcell-multi" : "") + '">' + inner + "</span>";
+        }
+      }
+      return '<span class="gcell"></span>';
+    }
+
+    function renderGridNode(node) {
+      var dl = node.srcLine != null ? ' data-line="' + node.srcLine + '"' : "";
+      var rows = "";
+      node.children.forEach(function (c) {
+        var cdl = c.srcLine != null ? ' data-line="' + c.srcLine + '"' : "";
+        if (c.type === "line" && c.grid) {
+          var g = c.grid;
+          var hasVolta = g.items.some(function (it) { return it.volta; });
+          var cells = g.items.map(function (it) { return it.type === "bar" ? renderGridBar(it) : renderGridCell(it); }).join("");
+          rows += "<tr" + cdl + ' class="grid-tr' + (g.strum ? " grid-strum" : "") + (g.hideBars ? " grid-nobars" : "") + (hasVolta ? " grid-has-volta" : "") + '">' +
+            '<td class="grid-margin">' + esc(g.margin) + "</td>" +
+            '<td class="grid-cells"><div class="grid-row">' + cells + "</div></td>" +
+            '<td class="grid-right">' + esc(g.right) + "</td></tr>";
+        } else if (c.type === "empty") {
+          rows += "<tr" + cdl + ' class="grid-gap"><td colspan="3"></td></tr>';
+        } else if (c.type === "directive") {
+          if (harvestMeta(c)) return;
+          var d = renderDirectiveNode(c);
+          if (d) rows += "<tr" + cdl + '><td colspan="3">' + d + "</td></tr>";
+        }
+      });
+      var label = node.label || "Grid";
+      return '<div class="env env-grid"' + dl + '><div class="env-label">' + esc(label) + '</div><table class="grid-table">' + rows + "</table></div>";
     }
 
     function renderDirectiveNode(node) {
@@ -260,10 +327,12 @@ var ChordProRenderer = (function () {
           out += tagLine(renderDirectiveNode(node), node);
         } else if (node.type === "line") {
           out += tagLine(renderLineNode(node), node);
+        } else if (node.type === "environment" && node.name === "grid") {
+          out += renderGridNode(node);
         } else if (node.type === "environment") {
           var cls = "env env-" + (ENV_LABELS[node.name] ? node.name : "generic");
           var label = node.label || ENV_LABELS[node.name] || node.name.replace(/_/g, " ");
-          var isRaw = node.name === "tab" || node.name === "grid" || node.name === "abc" || node.name === "ly" || node.name === "svg" || node.name === "textblock";
+          var isRaw = node.name === "tab" || node.name === "abc" || node.name === "ly" || node.name === "svg" || node.name === "textblock";
           var body;
           if (isRaw) {
             var rawLines = node.children
