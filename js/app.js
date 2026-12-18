@@ -360,6 +360,38 @@
     });
   }
   setupFontSize("previewFontSize", "chordpro-editor-chart-font", function (v) { preview.style.fontSize = v + "px"; if (typeof syncScroll !== "undefined" && syncScroll) syncScroll.afterRender(); });
+  // Sheet width: "fit" fills the chart pane; paper sizes fix the sheet to the page width so
+  // wrapping matches print, and set the @page size for PDF export.
+  var SHEET_SIZES = {
+    letter: { width: "8.5in", page: "letter" },
+    legal:  { width: "8.5in", page: "legal" },
+    a4:     { width: "210mm", page: "A4" },
+    a5:     { width: "148mm", page: "A5" }
+  };
+  var sheetWidthSelect = document.getElementById("sheetWidthSelect");
+  function applySheetWidth() {
+    var size = SHEET_SIZES[sheetWidthSelect.value];
+    preview.classList.toggle("sheet-paper", !!size);
+    preview.style.width = size ? size.width : "";
+    if (typeof syncScroll !== "undefined" && syncScroll) syncScroll.afterRender();
+  }
+  try {
+    var savedSheet = localStorage.getItem("chordpro-editor-sheet-width");
+    if (savedSheet && sheetWidthSelect.querySelector('option[value="' + savedSheet + '"]')) sheetWidthSelect.value = savedSheet;
+  } catch (e) {}
+  applySheetWidth();
+  sheetWidthSelect.addEventListener("change", function () {
+    applySheetWidth();
+    try { localStorage.setItem("chordpro-editor-sheet-width", sheetWidthSelect.value); } catch (e) {}
+  });
+  // Extra CSS for exports: on screen the sheet is capped at the page's printable width;
+  // in print the @page size and margins do the work.
+  function sheetExportCss() {
+    var size = SHEET_SIZES[sheetWidthSelect.value];
+    if (!size) return "@media screen { #preview { max-width: none; } }";
+    return "@media screen { #preview { max-width: calc(" + size.width + " - 1in); } }\n" +
+      "@page { size: " + size.page + "; margin: 0.5in; }";
+  }
   setupFontSize("editorFontSize", "chordpro-editor-editor-font", function (v) { editor.style.fontSize = v + "px"; if (typeof syncScroll !== "undefined" && syncScroll) syncScroll.afterRender(); });
   document.getElementById("showDiagramsToggle").addEventListener("change", renderNow);
   document.getElementById("instrumentSelect").addEventListener("change", function () {
@@ -528,7 +560,7 @@
   function buildStandaloneChartHtml() {
     return "<!DOCTYPE html>\n<html><head><meta charset=\"UTF-8\">" +
       "<title>" + escHtml(exportBaseName()) + "</title>" +
-      "<style>" + ChartStyle.CSS + "\n" + ChartStyle.PAPER_CSS + "\n" + AppSettings.exportCss() + "</style>" +
+      "<style>" + ChartStyle.CSS + "\n" + ChartStyle.PAPER_CSS + "\n" + AppSettings.exportCss() + "\n" + sheetExportCss() + "</style>" +
       "</head><body><div id=\"preview\" style=\"font-size:" + escHtml(preview.style.fontSize || "15px") + "\">" + preview.innerHTML + "</div></body></html>";
   }
 

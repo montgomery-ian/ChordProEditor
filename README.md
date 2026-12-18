@@ -16,6 +16,7 @@ No build step, no server, no install: open `index.html` and start writing.
 - Built-in directive reference (`? Reference`)
 - Speech dictation for lyrics (Chrome/Edge), in several languages
 - Separate font sizes for the source and the chart
+- Sheet width: fit the pane, or match a paper size (Letter, Legal, A4, A5) so wrapping matches print and PDF export uses that page size
 
 ![Directive reference](docs/screenshots/reference.png)
 
