@@ -87,6 +87,94 @@ var ChordProParser = (function () {
     return { type: "line", cells: cells, raw: line };
   }
 
+  // ---- Grid sections ({start_of_grid} ... {end_of_grid}) ----
+  // A grid line is space-separated tokens: bar symbols (| || |. |: :| :|: |1 :|2 :|2>) and cells
+  // (a chord, "." empty beat, "/" chord played but not written, "%" / "%%" measure repeats,
+  // "C~G" several chords in one cell). Text before the first bar is the left margin, text after
+  // the last bar the right margin; a line with no bar at all is margin text only. A strum line
+  // has S (or s, which also hides the bars) right after its first bar.
+  var GRID_BAR_RE = /^(\|\||\|\.|\|:|:\|:|:\|\d*>?|\|\d+>?|\|)$/;
+  var GRID_SHAPE_RE = /^\s*(?:(\d+)\s*\+\s*)?(\d+)(?:\s*x\s*(\d+))?(?:\s*\+\s*(\d+))?\s*$/i;
+  var STRUM_RE = /^(up|u|dn|d)([+xas]*)$/i;
+
+  function parseGridShape(str) {
+    var m = GRID_SHAPE_RE.exec(str || "");
+    if (!m) return null;
+    var measures = m[3] ? parseInt(m[2], 10) : 1;
+    var beats = m[3] ? parseInt(m[3], 10) : parseInt(m[2], 10);
+    return { left: m[1] ? parseInt(m[1], 10) : 0, measures: measures, beats: beats, right: m[4] ? parseInt(m[4], 10) : 0 };
+  }
+
+  function parseGridBar(tok) {
+    var m = /^(:?\|)(\d+)(>?)$/.exec(tok) || /^(:\|)(\d*)(>?)$/.exec(tok);
+    if (m && (m[2] || m[1] === ":|")) {
+      return { type: "bar", bar: m[1] === ":|" ? "repeat-end" : "single", volta: m[2] || null, voltaAlign: !!m[3] };
+    }
+    var kinds = { "|": "single", "||": "double", "|.": "end", "|:": "repeat-start", ":|:": "repeat-both" };
+    return { type: "bar", bar: kinds[tok] || "single", volta: null, voltaAlign: false };
+  }
+
+  function stripBrackets(tok) {
+    var m = /^\[([^\]]+)\]$/.exec(tok);
+    return m ? m[1] : tok;
+  }
+
+  function parseGridCell(tok, strum) {
+    if (strum) {
+      if (tok === ".") return { type: "cell", kind: "empty" };
+      var sm = STRUM_RE.exec(tok);
+      if (sm) {
+        var mods = sm[2].toLowerCase();
+        return { type: "cell", kind: "strum", dir: /^u/i.test(sm[1]) ? "up" : "down",
+          accent: mods.indexOf("+") !== -1, muted: mods.indexOf("x") !== -1,
+          arpeggio: mods.indexOf("a") !== -1, staccato: mods.indexOf("s") !== -1 };
+      }
+      return { type: "cell", kind: "text", text: tok };
+    }
+    if (tok === ".") return { type: "cell", kind: "empty" };
+    if (tok === "/") return { type: "cell", kind: "slash" };
+    if (tok === "%") return { type: "cell", kind: "repeat1" };
+    if (tok === "%%") return { type: "cell", kind: "repeat2" };
+    var parts = tok.split("~").map(stripBrackets).filter(function (p) { return p !== ""; });
+    if (!parts.length) return { type: "cell", kind: "empty" };
+    return { type: "cell", kind: "chords", chords: parts.map(function (p) { return { chord: p === "." || p === "/" ? null : p, mark: p }; }) };
+  }
+
+  function isCellLike(tok) {
+    if (tok === "." || tok === "/" || tok === "%" || tok === "%%") return true;
+    return tok.split("~").every(function (p) {
+      p = stripBrackets(p);
+      return p === "." || p === "/" || (typeof ChordTheory !== "undefined" ? ChordTheory.isChord(p) : /^[A-G]/.test(p));
+    });
+  }
+
+  function parseGridLine(raw) {
+    var toks = raw.trim().split(/\s+/).filter(Boolean);
+    var first = -1, last = -1;
+    for (var i = 0; i < toks.length; i++) {
+      if (GRID_BAR_RE.test(toks[i])) { if (first === -1) first = i; last = i; }
+    }
+    if (first === -1) return { margin: raw.trim(), items: [], right: "", strum: false, hideBars: false };
+    var margin = toks.slice(0, first).join(" ");
+    var tail = toks.slice(last + 1);
+    // Leniency: a missing closing bar ("| A . . . | D . . .") keeps its cells instead of turning
+    // them into right-margin text; only non-chord text ("x2", "(repeat)") goes in the margin.
+    var right = "";
+    var end = last;
+    if (tail.length && tail.every(isCellLike)) end = toks.length - 1;
+    else right = tail.join(" ");
+    var strum = false, hideBars = false;
+    var body = toks.slice(first, end + 1);
+    if (body.length > 1 && (body[1] === "S" || body[1] === "s")) {
+      strum = true; hideBars = body[1] === "s";
+      body.splice(1, 1);
+    }
+    var items = body.map(function (tok) {
+      return GRID_BAR_RE.test(tok) ? parseGridBar(tok) : parseGridCell(tok, strum);
+    });
+    return { margin: margin, items: items, right: right, strum: strum, hideBars: hideBars };
+  }
+
   function tokenize(source) {
     var lines = source.split(/\r\n|\r|\n/);
     var nodes = [];
@@ -124,6 +212,12 @@ var ChordProParser = (function () {
         var envName = node.name.replace(/^start_of_/, "");
         var label = (node.attrs && node.attrs.label) || (!node.attrs && node.value) || null;
         var env = { type: "environment", name: envName, label: label, selector: node.selector, negated: node.negated, children: [], srcLine: node.srcLine };
+        if (envName === "grid") {
+          // {start_of_grid: 1+4x4+1} (legacy) or {start_of_grid shape="4x4" label="Intro"}
+          var shapeStr = (node.attrs && node.attrs.shape) || (!node.attrs && GRID_SHAPE_RE.test(node.value) ? node.value : null);
+          if (!node.attrs && shapeStr) env.label = null;
+          env.shape = parseGridShape(shapeStr);
+        }
         currentEnv().children.push(env);
         stack.push(env);
         return;
@@ -143,6 +237,7 @@ var ChordProParser = (function () {
       var env = currentEnv();
       if (env.type === "environment" && RAW_ENVS[env.name] && node.type === "line") {
         node.raw_only = true;
+        if (env.name === "grid") node.grid = parseGridLine(node.raw);
       }
       env.children.push(node);
     });
@@ -158,6 +253,7 @@ var ChordProParser = (function () {
     parse: parse,
     tokenize: tokenize,
     parseDirectiveLine: parseDirectiveLine,
-    parseLyricLine: parseLyricLine
+    parseLyricLine: parseLyricLine,
+    parseGridLine: parseGridLine
   };
 })();

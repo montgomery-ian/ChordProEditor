@@ -48,7 +48,7 @@ var ChordProDirectives = (function () {
     { name: "end_of_bridge", aliases: ["eob"], category: "env", desc: "End bridge section.", snippet: "{end_of_bridge}" },
     { name: "start_of_tab", aliases: ["sot"], category: "env", desc: "Begin tab block (fixed-width, unmodified).", snippet: "{start_of_tab}\n\n{end_of_tab}" },
     { name: "end_of_tab", aliases: ["eot"], category: "env", desc: "End tab block.", snippet: "{end_of_tab}" },
-    { name: "start_of_grid", aliases: ["sog"], category: "env", desc: "Begin chord grid block.", snippet: "{start_of_grid}\n\n{end_of_grid}" },
+    { name: "start_of_grid", aliases: ["sog"], category: "env", desc: "Begin chord grid: bars of beats, e.g. | A . . . | D . . . | (. = beat, / = strum, % = repeat bar, C~G = two chords in a beat).", snippet: "{start_of_grid shape=\"4x4\"}\n| A . . . | D . . . | E . . . | A . . . |\n{end_of_grid}" },
     { name: "end_of_grid", aliases: ["eog"], category: "env", desc: "End chord grid block.", snippet: "{end_of_grid}" },
 
     // Delegated environments (rendered as labeled raw blocks - no music engraving in this editor)
