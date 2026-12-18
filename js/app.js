@@ -239,6 +239,57 @@
     renderNow();
   });
 
+  // ---------- Join lines ----------
+  // Imported charts often keep the source document's hard line breaks, so a phrase like
+  // "I feel like a ship / that's sinking," shows as two lines however wide the sheet is.
+  // A lyric line that doesn't end in punctuation is joined to the next lyric line.
+  var RAW_ENV_START = /^\{\s*(start_of_|so)(tab|grid|abc|ly|svg|textblock|t|g)\b/i;
+  var RAW_ENV_END = /^\{\s*(end_of_|eo)(tab|grid|abc|ly|svg|textblock|t|g)\b/i;
+  function isLyricLine(line) {
+    var t = line.trim();
+    return t !== "" && t.charAt(0) !== "{" && t.charAt(0) !== "#" && t.charAt(0) !== "|";
+  }
+  function endsPhrase(line) {
+    var lyric = line.replace(/\[[^\]]*\]/g, "").trim();
+    return lyric === "" || /[,.;:!?)"\u201D-]$/.test(lyric);
+  }
+  function joinBrokenLines(text) {
+    var lines = text.split("\n"), out = [], inRaw = false, joined = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (RAW_ENV_START.test(line.trim())) inRaw = true;
+      else if (RAW_ENV_END.test(line.trim())) inRaw = false;
+      if (!inRaw) {
+        while (isLyricLine(line) && !endsPhrase(line) && i + 1 < lines.length && isLyricLine(lines[i + 1])) {
+          line = line.replace(/\s+$/, "") + " " + lines[++i].replace(/^\s+/, "");
+          joined++;
+        }
+      }
+      out.push(line);
+    }
+    return { text: out.join("\n"), joined: joined };
+  }
+
+  document.getElementById("joinLinesBtn").addEventListener("click", function () {
+    var v = editor.value, start = editor.selectionStart, end = editor.selectionEnd;
+    // With a selection, work on the whole lines it touches; otherwise on the whole song.
+    var from = 0, to = v.length;
+    if (end > start) {
+      from = v.lastIndexOf("\n", start - 1) + 1;
+      to = v.indexOf("\n", end - (v.charAt(end - 1) === "\n" ? 1 : 0));
+      if (to < 0) to = v.length;
+    }
+    var result = joinBrokenLines(v.slice(from, to));
+    if (!result.joined) { statusLeft.textContent = "No broken lines to join"; return; }
+    recordUndoPoint();
+    editor.value = v.slice(0, from) + result.text + v.slice(to);
+    editor.selectionStart = from;
+    editor.selectionEnd = from + result.text.length;
+    editor.focus();
+    renderNow();
+    statusLeft.textContent = "Joined " + result.joined + " line" + (result.joined === 1 ? "" : "s") + " (Undo to revert)";
+  });
+
   // ---------- Directive insert dropdown + reference modal ----------
   function populateDirectiveUI() {
     var select = document.getElementById("insertDirectiveSelect");
